@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>圣诞快乐</title>
-<meta name="claude:search" content="An animated Christmas greeting in Chinese. Seen from above, two small lights circle each other over dark water; as the camera swoops down and back they spiral upward and draw a rotating 3D Christmas tree of pink and sky blue particles, while a city skyline of warm windows lights up behind. It then becomes a heart, while the title alternates between Chinese and English. A button plays a Christmas pop song from its official video. The visitor presses one button, drags to turn and taps to scatter. Also: Christmas card, WebGL particle animation, e-card.">
+<meta name="claude:search" content="An animated Christmas greeting in Chinese. Seen from above, two small lights circle each other over dark water; as the camera swoops down and back they spiral upward and draw a rotating 3D Christmas tree of pink and sky blue particles, while a city skyline of warm windows lights up behind. It then becomes a heart, while the title alternates between Chinese and English. It plays an upbeat band recording of We Wish You a Merry Christmas, which a button turns off. The visitor presses one button, drags to turn and taps to scatter. Also: Christmas card, WebGL particle animation, e-card.">
 <meta name="robots" content="noindex">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@500&text=%E5%9C%A3%E8%AF%9E%E5%BF%AB%E4%B9%90AlIWantforChismYu&display=swap">
@@ -23,31 +23,27 @@ h1 .en{flex-direction:column;align-items:center;font-size:.66em;line-height:1.25
 @media(min-aspect-ratio:5/4){h1{top:25vh;padding:0 max(24px,9vw);font-size:min(8.4vw,17vh);align-items:center}h1 .zh,h1 .en{flex-direction:row;justify-content:space-between}h1 .en{font-size:.52em;text-align:center}h1 .en b{width:min-content}h1 .en i{display:block}}
 h1 i{font-style:normal;white-space:nowrap}
 footer{position:fixed;left:0;right:0;bottom:max(26px,env(safe-area-inset-bottom));display:flex;justify-content:center;pointer-events:none}
-button,#mute{font:inherit;color:#fff;cursor:pointer;pointer-events:auto;touch-action:manipulation;border-radius:99px;transition:background .2s}
-button:focus-visible,#mute:focus-visible{outline:2px solid #fff;outline-offset:4px}
+button{font:inherit;color:#fff;cursor:pointer;pointer-events:auto;touch-action:manipulation;border-radius:99px;transition:background .2s}
+button:focus-visible{outline:2px solid #fff;outline-offset:4px}
 #go{height:50px;padding:0 36px;letter-spacing:.12em;border:1px solid #ffffff8c;background:#0a1428b8}
 #go:hover{background:#2a3b60d9}
-#mute{position:fixed;top:14px;right:14px;min-height:44px;padding:0 16px;font-size:14px;line-height:44px;border:0;background:#0a142899;text-decoration:none}
-#tv{position:fixed;right:16px;bottom:16px;width:356px;height:200px;border-radius:12px;overflow:hidden;visibility:hidden;background:#040814}
-#tv iframe{display:block;width:100%;height:100%;border:0}
-.tv #tv{visibility:visible}
-@media(max-aspect-ratio:1/1){#tv{right:auto;left:12px;bottom:12px;width:200px}.tv footer{left:212px;bottom:87px}.tv #go{padding:0 22px}}
+#mute{position:fixed;top:14px;right:14px;min-height:44px;padding:0 16px;font-size:14px;border:0;background:#0a142899}
 @media(prefers-reduced-motion:reduce){h1,h1 span{transition:none}}
 </style>
 </head>
 <body>
 <canvas id="c" aria-hidden="true"></canvas>
 <h1 aria-label="圣诞快乐 All I Want for Christmas Is You"><span class="zh" aria-hidden="true"><b>圣诞</b><b>快乐</b></span><span class="en" lang="en" aria-hidden="true"><b><i>All I Want</i> <i>for</i></b><b><i>Christmas</i> <i>Is You</i></b></span></h1>
-<div id="tv"><div id="yt"></div></div>
 <footer><button id="go">点亮圣诞树</button></footer>
-<a id="mute" role="button" tabindex="0">关掉音乐</a>
+<button id="mute">关掉音乐</button>
+<audio id="au" src="song.mp3" preload="auto" loop></audio>
 
 <script>
 {
 /* 依次出现的画面：'tree' 圣诞树生成，'heart' 爱心，'snow' 雪花，写别的字就由粒子拼出那几个字。 */
 const show = ['tree', 'heart', 'tree'];
-const SONG = 'yXQViqx6GMY', FROM = 39.5; // 官方视频；第一次唱到标题那句的秒数
-const FORM = 11.25, BEAT = .8, HOLD = BEAT * 14, RISE = .11; // 树用 11.25 秒长成，正好是歌里乐器进来、星星点亮的时刻；RISE 是开始沿树上升前的那一小段
+// 音乐 song.mp3：《We Wish You a Merry Christmas》，美国空军中部乐队 Starlifter 与 Roots in Blue，2020，公有领域（music.af.mil 公有领域音乐页）
+const BAR = 1.3175, FORM = 10.66, HOLD = 10.48, RISE = .11; // 一小节的秒数；树在第 8 小节长成、点亮星星；每幕停留约 8 小节，第二次点亮落在第 32 小节；RISE 是开始沿树上升前的那一小段
 
 const $ = id => document.getElementById(id), cv = $('c'), go = $('go'), mute = $('mute');
 const calm = matchMedia('(prefers-reduced-motion:reduce)').matches, phone = Math.min(innerWidth, innerHeight) < 600;
@@ -334,7 +330,7 @@ function city(w, U, wide) {
 }
 
 /* ================= 渲染 ================= */
-let dock = false, W, HH, asp, viewH, off, px, scale = 1, pts, bg, blur, post, quad, box, layer, bufs = {}, layers = [], fb = {}, TOTAL = 0;
+let W, HH, asp, viewH, off, px, scale = 1, pts, bg, blur, post, quad, box, layer, bufs = {}, layers = [], fb = {}, TOTAL = 0;
 let FAR; const CY = -.45; // 退到最远时，镜头离树的距离和高度
 function target(name, w, h) {
   const o = fb[name] || (fb[name] = {f: gl.createFramebuffer(), t: gl.createTexture()}); o.w = w; o.h = h;
@@ -345,8 +341,8 @@ function params() { [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER,
 function size(repaint = true) {
   const d = Math.min(phone ? 2 : 1.75, devicePixelRatio || 1) * scale;
   W = Math.max(2, innerWidth * d | 0); HH = Math.max(2, innerHeight * d | 0); cv.width = W; cv.height = HH;
-  asp = W / HH; viewH = Math.max(4.3, (dock && asp < 1 ? 2.55 : 2.35) / asp); const foot = dock && asp < 1 ? Math.max(-.58, 484 / innerHeight - 1) : -.58; px = HH * .0165 * (4.3 / viewH) ** .5;
-  FAR = viewH * 1.2; off = foot - 2.2 * Math.tan(Math.atan((G - CY) / FAR) + CY / FAR);
+  asp = W / HH; viewH = Math.max(4.3, 2.35 / asp); px = HH * .0165 * (4.3 / viewH) ** .5;
+  FAR = viewH * 1.2; off = -.58 - 2.2 * Math.tan(Math.atan((G - CY) / FAR) + CY / FAR);
   target('scene', W, HH); target('env', W, HH);
   for (const [n, k] of [['a', 3], ['b', 3], ['c', 10], ['d', 10]]) target(n, Math.max(1, W / k | 0), Math.max(1, HH / k | 0));
   if (repaint) paintCity();
@@ -434,13 +430,13 @@ function tick(now) {
   const raw = (now - last) / 1000 || .016, dt = Math.min(.25, raw); last = now; S.t += dt;
   if (frames < 90 && ++frames > 20) { slow += raw; if (frames === 90 && slow / 70 > .034 && scale === 1) { scale = .7; size(false); } }
   if (on) {
-    T += dt;
+    T += dt; const gap = au.currentTime - T; if (!au.paused && Math.abs(gap) < 1) T += gap * Math.min(1, dt * 8); // 画面跟着音乐走
     if (idx < show.length - 1 && T >= next) enter(idx + 1);
     if (formAt !== null) { const x = (T - formAt) / FORM; S.s = x < RISE ? x / RISE - 1 : (x - RISE) / (1 - RISE); if (x >= 1) ignite(); }
     else if (S.litTo) S.s = Math.min(1.3, S.s + dt * .2);
   } else S.orb += dt * 1.7;
   if (rewind) { S.s = toward(S.s, -1, dt * 1.5); if (S.s <= -1) { rewind = false; start(); } }
-  S.kick = on && S.litTo ? Math.exp(-((T - FORM) % BEAT) * 3) * .5 : 0;
+  S.kick = on && S.litTo ? Math.exp(-((T - FORM) % BAR) * 3) * .5 : 0;
   const x = !on ? 0 : idx > 0 || formAt === null ? 1 : (T - formAt) / FORM, back = on && idx > 0 && formAt !== null ? .28 * (1 - ss((S.s + 1) / 1.5)) : 0;
   const eTo = 1 - (1 - Math.min(1, x / .5)) ** 2 - back, vTo = Math.min(1, x / .4);
   S.e += (eTo - S.e) * (1 - Math.exp(-dt * (asp < 1 ? 4.5 : 3))); S.v += (vTo - S.v) * (1 - Math.exp(-dt * 3)); S.ring = toward(S.ring, (on && idx > 0) || S.s > -.7 ? 1 : 0, dt * .6);
@@ -451,39 +447,28 @@ function tick(now) {
   render(); requestAnimationFrame(tick);
 }
 
-/* ================= 音乐：YouTube 官方播放器 ================= */
-// 普通网站上：嵌入官方播放器，和动画一起从 FROM 开始。播放器用不了时（例如 claude.ai 会屏蔽外站内容），按钮改为打开官方视频的同一处。
-let yt = null, quiet = false, wait = 0;
-const label = () => { mute.textContent = yt && !quiet ? '关掉音乐' : '打开音乐'; };
-function link() { yt = null; document.body.classList.remove('tv'); mute.removeAttribute('role'); mute.href = `https://www.youtube.com/watch?v=${SONG}&t=${Math.floor(FROM)}s`; mute.target = '_blank'; mute.rel = 'noopener'; label(); if (calm) go.style.visibility = 'hidden'; if (dock) { dock = false; if (gl) size(); } }
-function song() { document.body.classList.add('tv'); yt.seekTo(FROM, true); yt.playVideo(); }
-window.onYouTubeIframeAPIReady = () => {
-  const p = new YT.Player('yt', {videoId: SONG, host: 'https://www.youtube-nocookie.com', playerVars: {start: Math.floor(FROM), playsinline: 1, rel: 0}, events: {
-    onReady() { mute.removeAttribute('href'); mute.removeAttribute('target'); mute.setAttribute('role', 'button'); yt = p; label(); if (calm) go.style.visibility = ''; if (!on) { dock = true; if (gl) size(); } },
-    onError: link
-  }});
-};
-{ const e = document.createElement('script'); e.src = 'https://www.youtube.com/iframe_api'; e.onerror = link; document.head.append(e); }
-link();
+/* ================= 音乐 ================= */
+const au = $('au'); let quiet = false, wait = 0;
+const sing = at => { au.currentTime = at; const p = au.play(); if (p) p.catch(() => {}); };
+au.addEventListener('error', () => { mute.hidden = true; }); // 音频加载不了时，画面照常
+document.addEventListener('visibilitychange', () => { if (document.hidden) au.pause(); else if (on && !quiet) au.play().catch(() => {}); });
 
 /* ================= 操作 ================= */
 function begin() { rewind = false; S.orb = S.orb % TAU - TAU; T = 0; on = true; enter(0); }
-function start() { // 等歌真正唱起来再开始，最多等 4 秒
-  clearInterval(wait); if (!yt || quiet) return begin();
-  song(); const t = performance.now();
-  wait = setInterval(() => { if (!yt || quiet || performance.now() - t > 4000 || yt.getPlayerState() === 1 && yt.getCurrentTime() > FROM + .05) { clearInterval(wait); begin(); } }, 40);
+function start() { // 等音乐真正响起再开始，最多等 3 秒
+  clearInterval(wait); if (quiet || au.error) return begin();
+  sing(0); const t = performance.now();
+  wait = setInterval(() => { if (quiet || au.error || performance.now() - t > 3000 || !au.paused && au.currentTime > .02) { clearInterval(wait); begin(); } }, 30);
 }
 go.addEventListener('click', () => {
-  if (calm || !gl) { document.body.classList.add('on'); go.style.visibility = 'hidden'; if (yt) song(); return; }
+  if (calm || !gl) { document.body.classList.add('on'); go.style.visibility = 'hidden'; on = true; if (!quiet) sing(0); return; }
   go.style.visibility = 'hidden'; document.body.classList.remove('on', 'end');
-  if (S.s > -1) { if (yt) yt.pauseVideo(); on = false; rewind = true; idx = -1; S.litTo = 0; S.mixTo = 0; } else start(); // 重看时，树先收回成两颗光点
+  if (S.s > -1) { au.pause(); on = false; rewind = true; idx = -1; S.litTo = 0; S.mixTo = 0; } else start(); // 重看时，树先收回成两颗光点
 });
 mute.addEventListener('click', () => {
-  if (!yt) return; // 此时它是普通链接
-  quiet = !quiet; label();
-  if (quiet) { yt.pauseVideo(); document.body.classList.remove('tv'); } else if (on) song();
+  quiet = !quiet; mute.textContent = quiet ? '打开音乐' : '关掉音乐';
+  if (quiet) au.pause(); else if (on) sing(T % (au.duration || 115)); // 从画面对应的位置接上
 });
-mute.addEventListener('keydown', e => { if (yt && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); mute.click(); } });
 let shown = 0; setInterval(() => { const b = document.body.classList; shown = b.contains('on') ? shown + 1 : 0; b.toggle('en', (shown / 20 | 0) % 2 === 1); }, 250); // 标题中英文每 5 秒轮换
 let drag = null;
 const at = e => { S.px = e.clientX / innerWidth * 2 - 1; S.py = 1 - e.clientY / innerHeight * 2; };
@@ -498,7 +483,7 @@ if (gl) {
   const buf = d => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(d), gl.STATIC_DRAW); return b; };
   quad = buf([-1, -1, 3, -1, -1, 3]); box = buf([0, 0, 1, 0, 0, 1, 1, 1]); bufs = {aT: buf(T3), aS: buf(TOTAL * 3), aU: buf(TOTAL * 3), aC: buf(C3), aR: buf(R3), aK: buf(K2)}; layers = DEPTH.map(([name, z]) => ({name, z, tex: [0, 1, 2].map(() => gl.createTexture())})); layer = prog(LV, LF);
   size();
-  if (calm) { Object.assign(S, {s: 1.3, e: 1, v: 1, ring: 1, lit: 1, city: 1, t: 3, flow: .3}); document.body.classList.add('on'); go.textContent = '播放音乐'; go.style.visibility = 'hidden'; render(); }
+  if (calm) { Object.assign(S, {s: 1.3, e: 1, v: 1, ring: 1, lit: 1, city: 1, t: 3, flow: .3}); document.body.classList.add('on'); go.textContent = '播放音乐'; render(); }
   let rs; addEventListener('resize', () => { clearTimeout(rs); rs = setTimeout(() => { size(); if (calm) render(); }, 150); });
   if (!calm) requestAnimationFrame(tick);
 }
