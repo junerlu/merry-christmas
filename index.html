@@ -1,0 +1,508 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>圣诞快乐</title>
+<meta name="claude:search" content="An animated Christmas greeting in Chinese. Seen from above, two small lights circle each other over dark water; as the camera swoops down and back they spiral upward and draw a rotating 3D Christmas tree of pink and sky blue particles, while a city skyline of warm windows lights up behind. It then becomes a heart, while the title alternates between Chinese and English. A button plays a Christmas pop song from its official video. The visitor presses one button, drags to turn and taps to scatter. Also: Christmas card, WebGL particle animation, e-card.">
+<meta name="robots" content="noindex">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@500&text=%E5%9C%A3%E8%AF%9E%E5%BF%AB%E4%B9%90AlIWantforChismYu&display=swap">
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;overflow:hidden;background:linear-gradient(#040814,#0d1930 45%,#3a3038 67%,#060a14 68%);color:#fff;font:17px/1.5 "PingFang SC","Microsoft YaHei",system-ui,sans-serif;-webkit-user-select:none;user-select:none}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+h1{position:fixed;left:0;right:0;top:max(74px,9vh);margin:0;display:grid;font:500 min(12vw,9vh)/1.1 "Noto Serif SC","Songti SC",STSong,SimSun,serif;text-shadow:0 0 .5em #ffd9a866,0 2px 14px #040814;pointer-events:none;opacity:0;transition:opacity 2.4s}
+h1 span{grid-area:1/1;display:flex;justify-content:center;transition:opacity .8s .7s}
+h1 .zh{gap:.22em}h1 .zh b{letter-spacing:.22em;margin-right:-.22em}
+h1 b{font-weight:500}
+h1 .en{flex-direction:column;align-items:center;font-size:.66em;line-height:1.25;opacity:0}
+.en h1 .zh,body:not(.en) h1 .en{transition-delay:0s}.en h1 .zh{opacity:0}.en h1 .en{opacity:1}
+.on h1{opacity:1}
+@media(min-aspect-ratio:5/4){h1{top:25vh;padding:0 max(24px,9vw);font-size:min(8.4vw,17vh);align-items:center}h1 .zh,h1 .en{flex-direction:row;justify-content:space-between}h1 .en{font-size:.52em;text-align:center}h1 .en b{width:min-content}h1 .en i{display:block}}
+h1 i{font-style:normal;white-space:nowrap}
+footer{position:fixed;left:0;right:0;bottom:max(26px,env(safe-area-inset-bottom));display:flex;justify-content:center;pointer-events:none}
+button,#mute{font:inherit;color:#fff;cursor:pointer;pointer-events:auto;touch-action:manipulation;border-radius:99px;transition:background .2s}
+button:focus-visible,#mute:focus-visible{outline:2px solid #fff;outline-offset:4px}
+#go{height:50px;padding:0 36px;letter-spacing:.12em;border:1px solid #ffffff8c;background:#0a1428b8}
+#go:hover{background:#2a3b60d9}
+#mute{position:fixed;top:14px;right:14px;min-height:44px;padding:0 16px;font-size:14px;line-height:44px;border:0;background:#0a142899;text-decoration:none}
+#tv{position:fixed;right:16px;bottom:16px;width:356px;height:200px;border-radius:12px;overflow:hidden;visibility:hidden;background:#040814}
+#tv iframe{display:block;width:100%;height:100%;border:0}
+.tv #tv{visibility:visible}
+@media(max-aspect-ratio:1/1){#tv{right:auto;left:12px;bottom:12px;width:200px}.tv footer{left:212px;bottom:87px}.tv #go{padding:0 22px}}
+@media(prefers-reduced-motion:reduce){h1,h1 span{transition:none}}
+</style>
+</head>
+<body>
+<canvas id="c" aria-hidden="true"></canvas>
+<h1 aria-label="圣诞快乐 All I Want for Christmas Is You"><span class="zh" aria-hidden="true"><b>圣诞</b><b>快乐</b></span><span class="en" lang="en" aria-hidden="true"><b><i>All I Want</i> <i>for</i></b><b><i>Christmas</i> <i>Is You</i></b></span></h1>
+<div id="tv"><div id="yt"></div></div>
+<footer><button id="go">点亮圣诞树</button></footer>
+<a id="mute" role="button" tabindex="0">关掉音乐</a>
+
+<script>
+{
+/* 依次出现的画面：'tree' 圣诞树生成，'heart' 爱心，'snow' 雪花，写别的字就由粒子拼出那几个字。 */
+const show = ['tree', 'heart', 'tree'];
+const SONG = 'yXQViqx6GMY', FROM = 39.5; // 官方视频；第一次唱到标题那句的秒数
+const FORM = 11.25, BEAT = .8, HOLD = BEAT * 14, RISE = .11; // 树用 11.25 秒长成，正好是歌里乐器进来、星星点亮的时刻；RISE 是开始沿树上升前的那一小段
+
+const $ = id => document.getElementById(id), cv = $('c'), go = $('go'), mute = $('mute');
+const calm = matchMedia('(prefers-reduced-motion:reduce)').matches, phone = Math.min(innerWidth, innerHeight) < 600;
+const rnd = Math.random, TAU = Math.PI * 2, G = -1.35, TOP = 1.4;
+const gl = cv.getContext('webgl', {alpha: false, antialias: false, powerPreference: 'high-performance'});
+
+/* ================= 着色器 ================= */
+// 所有东西（粒子、水面、每一排楼、天空）都用这同一台摄像机投影
+const PJ = `uniform vec3 uCam;uniform float uAsp,uOff,uYaw,uPit;
+vec4 proj(vec3 p){vec3 v=p-uCam;float c=cos(uYaw),s=sin(uYaw);v=vec3(v.x*c-v.z*s,v.y,v.x*s+v.z*c);
+  c=cos(uPit);s=sin(uPit);v=vec3(v.x,v.y*c-v.z*s,v.y*s+v.z*c);return vec4(v.x*2.2/uAsp,v.y*2.2-v.z*uOff,0.,-v.z);}`;
+const VS = `precision highp float;${PJ}
+attribute vec3 aT,aS,aU,aC,aR;attribute vec2 aK;
+uniform float uT,uS,uOrb,uRing,uBlur,uCars,uMix,uSwap,uLit,uShock,uRot,uFlip,uPx,uKick,uFlow;uniform vec3 uPtr;
+varying vec3 vC;
+const float G=-1.35;
+float ss(float x){x=clamp(x,0.,1.);return x*x*(3.-2.*x);}
+// 两颗光点的轨迹：s=-1~0 从小圈盘旋开，s=0~1 沿双螺旋升到树顶
+vec3 path(float s,float ph){
+  float u=max(s,0.),i=ss(clamp(-s,0.,1.)),a=ph+uRot+uOrb*i+(s>0.?s*26.39:s*5.2-s*s*3.);
+  return vec3(cos(a),0.,sin(a))*(1.04*(1.-u)+.035)*mix(.14,1.,pow(clamp((s+1.)/1.4,0.,1.),2.4))+vec3(0.,G+.1+u*2.59-i*.04,0.);
+}
+void main(){
+  float k=aK.x,b=1.,t=uT;vec3 p=aT,c=aC;
+  if(k<.9){                                   // 圣诞树粒子
+    float h=(aT.y-G)/2.75,u0=clamp((aT.y-G-.1)/2.59,0.,1.);bool rib=k>.1&&k<.3;
+    float ph=(rib?aC.r>aC.b:aR.y<.5)?0.:3.14159;
+    float f=rib?ss((uS-u0)/.13):ss((uS-u0-aR.x*.06)/.17);
+    float r0=length(aT.xz)*(1.+uKick*.05),a=(r0>.0001?atan(aT.z,aT.x):0.)+uRot;
+    p=mix(path(min(uS,u0),ph)+(aR-.5)*.05,vec3(cos(a)*r0,aT.y,sin(a)*r0),f);
+    p+=(vec3(sin(aR.x*50.),cos(aR.y*50.),sin(aR.z*50.)))*sin(f*3.1416)*.13;
+    b=mix(.003,1.,f)+f*(1.-f)*4.5;
+    b*=.7+.45*sin(t*(1.5+aR.z*5.)+aR.x*40.);
+    if(rib)b*=.55+2.2*pow(fract(h*2.2-t*.38),5.);
+    float q=ss((uMix-aR.x*.35)/.65);
+    if(k>.3)b*=mix(uLit,1.,q);
+    b*=mix(mix(.4,1.15,smoothstep(-.9,.9,p.z)),.62,q);
+    float w=ss((uSwap-aR.z*.35)/.65),sw=sin(t*.6)*.38;
+    vec3 s=mix(aS,aU,w);
+    c=mix(c,mix(vec3(1.,.16,.52),vec3(.12,.66,1.),smoothstep(-.8,.8,s.x+s.y*.35+(aR.y-.5)*.7)),q);
+    s.xz=vec2(s.x*cos(sw)-s.z*sin(sw),s.x*sin(sw)+s.z*cos(sw));
+    s*=1.+uKick*.035;
+    float m=sin(q*3.1416)*.55+sin(w*3.1416)*.4*q;
+    p=mix(p,s,q)+vec3(sin(aR.y*40.+q*4.+w*5.),cos(aR.z*40.+q*3.),sin(aR.x*40.+w*4.))*m;
+  }else if(k<1.5){                            // 地面全息光环
+    float a=aT.y+t*aT.z;p=vec3(cos(a),0.,sin(a))*aT.x*mix(.2,1.,uRing)+vec3(0.,G,0.);b=(.6+uFlow*.4+uKick*.6)*uRing*uRing;
+  }else if(k<2.5){                            // 上升的数据流
+    float y=fract(aR.x+t*(.1+aR.y*.22));float a=aT.y+uRot*.4;
+    p=vec3(cos(a)*aT.x,G+y*3.3,sin(a)*aT.x);b=(1.-y)*uFlow;
+  }else if(k<3.5){                            // 雪
+    p.x+=sin(t*.4+aR.x*9.)*.15;p.y=mod(aT.y-t*(.12+aR.y*.2),5.6)-2.4;b=.75;
+  }else if(k>4.5){                            // 两颗光点和拖尾
+    float d=aT.x,s=min(uS,1.);p=path(s-d*mix(.2,.25,clamp(-s,0.,1.)),aT.y)+(aR-.5)*d*.1;p.y-=d*d*.05;
+    b=(1.-d)*(1.-d)*(1.-smoothstep(1.,1.12,uS))*(.8+.3*sin(t*9.+aR.x*40.));
+  }else{                                      // 岸边公路上的车灯
+p=vec3((fract(aR.x+t*aR.y)-.5)*uCars,G+aT.y,-8.9);b=1.-uBlur*.75;
+  }
+  if(k<2.5){float d=length(p-vec3(0.,1.4,0.))-uShock*4.6;b+=exp(-d*d*16.)*(1.-uShock)*3.5;}
+  if(uFlip>.5){p.y=2.*G-p.y;p.x+=sin(p.y*26.+t*2.6)*.02;b*=k>2.5&&k<4.5?0.:.3;}
+  vec4 q4=proj(p);float z=q4.w;
+  if(z<.3){gl_Position=vec4(3.,3.,3.,1.);gl_PointSize=1.;vC=vec3(0.);return;}
+  vec2 n=q4.xy/z;
+  if(k<.9){vec2 d=(n-uPtr.xy)*vec2(uAsp,1.);float l=length(d);float e=exp(-l*l*11.)*uPtr.z;
+    n+=d/(l+.05)/vec2(uAsp,1.)*e*.2;b+=e*.7;}
+  gl_Position=vec4(n,0.,1.);gl_PointSize=max(1.5,aK.y*uPx/z*(k>3.5&&k<4.5?1.6+uBlur*7.:1.));vC=c*b;
+}`;
+const FS = `precision mediump float;varying vec3 vC;
+void main(){float d=length(gl_PointCoord-.5)*2.;gl_FragColor=vec4(vC*max(0.,exp(-d*d*4.5)-.011),1.);}`;
+const QV = `attribute vec2 p;varying vec2 u;void main(){u=p*.5+.5;gl_Position=vec4(p,0.,1.);}`;
+// 一排楼（或天空）= 世界里的一块立面；uFlip=1 画它在水下的镜像
+const LV = `precision highp float;${PJ}attribute vec2 p;varying vec2 v;uniform vec3 uBox;uniform float uFlip;
+void main(){v=p;gl_Position=proj(uFlip>1.5?vec3((p.x-.5)*200.,-1.35,-9.-p.y*190.):vec3((p.x-.5)*uBox.x,-1.35+p.y*uBox.y*(1.-2.*uFlip),uBox.z));}`;
+const LF = `precision highp float;varying vec2 v;uniform sampler2D s,l,z;uniform float uT,uOn,uBlur,uLit;uniform vec2 uGrid;
+float h(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
+void main(){
+  if(uLit>1.5){vec2 g=vec2((v.x-.5)*200.,v.y*190.);vec2 k=g/vec2(.34,.3),id=floor(k),o=vec2(h(id),h(id+3.7))*.5+.25;float d=length((fract(k)-o)*vec2(1.,.8)),q=h(id+9.1); // 楼群之间的街灯
+    gl_FragColor=vec4(vec3(.022,.02,.026)+vec3(1.,.62,.3)*(.05+exp(-d*d*mix(90.,18.,uBlur))*step(.45,q)*q*.9)*exp(-g.y*.05)*(.35+.65*uOn),1.);return;}
+  float a=h(floor(v*uGrid)),e=h(floor(v*uGrid*2.3)+7.);vec4 c=texture2D(s,v);
+  c.rgb+=1.9*uLit*texture2D(l,v).rgb*smoothstep(a*.85,a*.85+.15,uOn)*(1.+.16*sin(uT*(.6+e*2.6)+e*60.));
+  gl_FragColor=mix(c,texture2D(z,v),uBlur);}`;
+// 岸线以上直接显示；以下按每个像素对应的真实水面位置算水波，扰动镜像
+const BG = `precision highp float;varying vec2 u;uniform sampler2D s;uniform float uT,uAsp,uHh,uYaw,uPit,uOff;uniform vec2 uShore;uniform vec3 uCam,uDim,uA,uB;
+float h(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
+void main(){vec2 n=u*2.-1.;float sh=uShore.x+uShore.y*n.x;vec3 c;
+  if(n.y>sh)c=texture2D(s,u).rgb;
+  else{
+    // 像素 → 视线 → 打在水面上的位置，任何俯仰角都成立
+    vec3 r=normalize(vec3(n.x*uAsp/2.2,(n.y-uOff)/2.2,-1.));float C=cos(uPit),S=sin(uPit);r=vec3(r.x,r.y*C+r.z*S,-r.y*S+r.z*C);
+    C=cos(uYaw);S=sin(uYaw);r=vec3(r.x*C+r.z*S,r.y,-r.x*S+r.z*C);
+    float gr=max(-r.y,.004),t=(uCam.y+1.35)/gr,fp=t/(2.2*uHh)/gr,d=sh-n.y,far=min(d,1.3);
+    vec2 p=uCam.xz+r.xz*t,g=p;g.y+=sin(g.x*.8+uT*.3)*.2+sin(g.x*2.3-uT*.4)*.06;
+    #define W(a,b,v,k) sin(g.x*a+g.y*b+uT*v)*k*exp(-b*b*fp*fp*.3)
+    float w=W(1.3,6.,1.4,.45)+W(-2.7,13.,2.2,.3)+W(5.1,27.,-3.1,.2)+W(-11.,58.,4.2,.13)+(W(7.,-19.,2.,.13)+W(-13.,31.,2.6,.12)+W(29.,43.,-3.4,.08))*gr;c=vec3(0.);
+    float L=min(d,.9)*.6*(1.-gr*.8);
+    for(int i=0;i<9;i++){float f=(float(i)+h(gl_FragCoord.xy)-.5)/8.;
+      vec2 q=vec2(n.x+w*(.003+far*.014)*(.5+f),min(n.y+(.55-f)*L+w*(.01+far*.05),sh-.002));c+=texture2D(s,clamp(q*.5+.5,0.,1.)).rgb;}
+    c=c/9.*mix(.45,1.4,(1.-gr)*(1.-gr))*(.8+.34*w);
+    c+=vec3(.012,.022,.042)*(1.+gr*(.9+1.5*w));
+    // 两颗光点照亮身下的水波
+    vec2 e=p-uA.xy,f=p-uB.xy;float gl=.4+1.*max(w+.2,0.);
+    c+=vec3(1.,.16,.52)*uA.z*gl/(1.+dot(e,e)*16.)+vec3(.12,.62,1.)*uB.z*gl/(1.+dot(f,f)*16.);}
+  vec2 k=vec2(n.x*.5*uDim.x/uDim.y*.95,(u.y-.45)/.34);c*=1.-uDim.z*exp(-dot(k,k)*1.1);
+  gl_FragColor=vec4(c,1.);}`;
+const BL = `precision mediump float;varying vec2 u;uniform sampler2D s;uniform vec2 d;
+void main(){vec3 c=texture2D(s,u).rgb*.227;
+  c+=(texture2D(s,u+d*1.385).rgb+texture2D(s,u-d*1.385).rgb)*.316;
+  c+=(texture2D(s,u+d*3.23).rgb+texture2D(s,u-d*3.23).rgb)*.0703;gl_FragColor=vec4(c,1.);}`;
+// 辉光合成、暗角、轻微颗粒
+const PO = `precision highp float;varying vec2 u;uniform sampler2D s,b,b2;uniform float uT;
+float h(float n){return fract(sin(n*91.7)*4375.5);}
+void main(){vec2 e=u-.5;vec3 c=texture2D(s,u).rgb+texture2D(b,u).rgb*.55+texture2D(b2,u).rgb*.42;
+  c=1.-exp(-max(c-.018,0.)*1.4);c=mix(c,c*c*(3.-2.*c),.45);c*=1.-dot(e,e)*.6;
+  c+=(h(dot(gl_FragCoord.xy,vec2(.013,.0717))+fract(uT))-.5)*.018;gl_FragColor=vec4(c,1.);}`;
+
+function prog(v, f) {
+  const p = gl.createProgram();
+  [[gl.VERTEX_SHADER, v], [gl.FRAGMENT_SHADER, f]].forEach(([t, src]) => {
+    const s = gl.createShader(t); gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(s));
+    gl.attachShader(p, s);
+  });
+  gl.linkProgram(p);
+  const o = {p, u: {}, a: {}};
+  for (let i = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i--;) { const n = gl.getActiveUniform(p, i).name; o.u[n] = gl.getUniformLocation(p, n); }
+  for (let i = gl.getProgramParameter(p, gl.ACTIVE_ATTRIBUTES); i--;) { const n = gl.getActiveAttrib(p, i).name; o.a[n] = gl.getAttribLocation(p, n); }
+  return o;
+}
+
+/* ================= 圣诞树的粒子坐标 ================= */
+const NT = phone ? 15000 : 24000, T3 = [], C3 = [], K2 = [], R3 = [];
+const put = (x, y, z, c, k, s, r) => { T3.push(x, y, z); C3.push(...c); K2.push(k, s); R3.push(...(r || [rnd(), rnd(), rnd()])); };
+const PINK = [1, .14, .5], SKY = [.12, .66, 1], WHITE = [.9, .95, 1], WARM = [1, .74, .42];
+const H = TOP - G, dim = (c, m) => c.map(v => v * m);
+function buildTree() {
+  const balls = Array.from({length: 54}, (_, i) => { const u = .03 + .86 * (i / 54), a = i * 2.4; return [u, a, i % 3]; });
+  for (let i = 0; i < NT; i++) {
+    const s = i / NT;
+    if (s < .66) { // 枝叶：九层，每层有分叉和下垂
+      const u = 1 - Math.sqrt(rnd()), L = 9, saw = 1 - (u * L) % 1, n = Math.max(5, Math.round(17 * (1 - u)));
+      const out = Math.pow(rnd(), .42), a = (Math.floor(rnd() * n) + (rnd() - .5) * .75 * (1.15 - out * .6)) / n * TAU + Math.floor(u * L) * .7;
+      const r = .98 * (1 - u * .97) * (.55 + .45 * saw) * out;
+      put(Math.cos(a) * r, G + .12 + u * (H - .14) - out * .09 * (1 - u), Math.sin(a) * r, rnd() < .1 ? dim(PINK, .55) : dim([.04 + rnd() * .1, .32 + rnd() * .4, .95], .36 + out * .5), 0, .8 + rnd() * .8);
+    } else if (s < .86) { // 双螺旋光带
+      const pink = s < .79, u = rnd(), a = u * TAU * 4.2 + (pink ? 0 : Math.PI), r = 1.04 * (1 - u) + .035, j = () => (rnd() - .5) * .022;
+      put(Math.cos(a) * r + j(), G + .1 + u * (H - .16) + j(), Math.sin(a) * r + j(), pink ? dim(PINK, .9) : dim(SKY, .8), .2, .9 + rnd() * .7);
+    } else if (s < .97) { // 彩灯球
+      const [u, a, c] = balls[i % 54], r = .96 * (1 - u), t = rnd() * TAU, z = rnd() * 2 - 1, w = Math.sqrt(1 - z * z), q = .034;
+      put(Math.cos(a) * r + Math.cos(t) * w * q, G + .1 + u * (H - .16) + z * q, Math.sin(a) * r + Math.sin(t) * w * q, dim([PINK, SKY, WARM][c], .5), 0, 1.1);
+    } else { // 树顶的星
+      const e = Math.floor(rnd() * 10), v = j => { const a = j * Math.PI / 5 + Math.PI / 2, r = j % 2 ? .075 : .19; return [Math.cos(a) * r, Math.sin(a) * r]; };
+      const [x1, y1] = v(e), [x2, y2] = v(e + 1), t = rnd(), f = Math.pow(rnd(), .35);
+      put((x1 + (x2 - x1) * t) * f, TOP + .1 + (y1 + (y2 - y1) * t) * f, (rnd() - .5) * .05, [1, .8, .56], .4, 1.3);
+    }
+  }
+  [[.62, 500, .25, SKY], [1.12, 900, -.16, PINK], [1.2, 420, .1, SKY], [1.62, 700, .07, SKY]].forEach(([r, n, v, c], q) => {
+    for (let i = 0; i < n; i++) { const a = i / n * TAU; if (q % 2 && Math.floor(a * 7.64) % 4 === 0) continue; put(r + (rnd() - .5) * .012, a, v, dim(c, .8), 1, .85); }
+  });
+  for (let i = 0; i < 1100; i++) put(.25 + rnd() * 1.4, Math.floor(rnd() * 70) / 70 * TAU, 0, rnd() < .4 ? dim(PINK, .9) : dim(SKY, .9), 2, .9);
+  for (let i = 0; i < (phone ? 450 : 900); i++) put((rnd() - .5) * 8, rnd() * 5.6, -3.5 + rnd() * 6, dim(WHITE, .4 + rnd() * .4), 3, .8 + rnd() * 1.1);
+  for (let i = 0; i < 1800; i++) { const p = i % 2, d = i < 8 ? 0 : Math.pow(rnd(), 1.4); put(d, p ? Math.PI : 0, 0, i < 8 ? dim(i < 4 ? WHITE : p ? SKY : PINK, .9) : dim(p ? SKY : PINK, .75), 5, i < 4 ? 1.8 : i < 8 ? 4.5 : 1.15 - d * .5); }
+  for (let i = 0; i < 170; i++) { const d = i % 2 ? 1 : -1; put(0, d > 0 ? .05 : .075, 0, d > 0 ? dim([1, .16, .1], .7) : dim([1, .9, .7], .8), 4, .8 + rnd() * .5, [rnd(), d * (.006 + rnd() * .008), 0]); }
+}
+
+/* 雪花和文字 → 粒子目标 */
+function shape(key) {
+  const o = new Float32Array(TOTAL * 3), vw = viewH * asp;
+  if (key === 'heart') { // 真正的立体心形曲面，粒子大多贴着表面
+    const s = Math.min(vw * .37, 1.08);
+    for (let i = 0; i < NT;) {
+      const x = rnd() * 2.4 - 1.2, y = rnd() * 2.3 - 1, z = rnd() * 1.4 - .7, a = x * x + 2.25 * z * z + y * y - 1, f = a * a * a - x * x * y * y * y - .1125 * z * z * y * y * y;
+      if (f > 0 || (f < -.035 && rnd() > .22)) continue;
+      o[i * 3] = x * s; o[i * 3 + 1] = y * s + .12; o[i * 3 + 2] = z * s; i++;
+    }
+    return o;
+  }
+  if (key === 'snow') { // 六瓣雪花：主枝、三对分枝、中心六角
+    const s = Math.min(vw * .44, 1.28), seg = [[0, 0, 1, 0, 3]];
+    [[.34, .2], [.54, .3], [.75, .19]].forEach(([p, n]) => [1, -1].forEach(k => seg.push([p, 0, p + n * .5, k * n * .866, n * 2.6])));
+    [1, -1].forEach(k => seg.push([.2, 0, .1, k * .173, .5], [.88, 0, .95, k * .06, .3]));
+    const sum = seg.reduce((a, q) => a + q[4], 0);
+    for (let i = 0; i < NT; i++) {
+      let v = rnd() * sum, q = seg[0]; for (q of seg) if ((v -= q[4]) < 0) break;
+      const t = rnd(), g = () => (rnd() + rnd() - 1), w = i % 8 ? .026 : .11, x = q[0] + (q[2] - q[0]) * t + g() * w, y = q[1] + (q[3] - q[1]) * t + g() * w, a = Math.floor(rnd() * 6) * TAU / 6 + TAU / 12;
+      o[i * 3] = (x * Math.cos(a) - y * Math.sin(a)) * s; o[i * 3 + 1] = (x * Math.sin(a) + y * Math.cos(a)) * s + .2; o[i * 3 + 2] = g() * .1;
+    }
+    return o;
+  }
+  const c = document.createElement('canvas'), f = 160, n = [...key].length; c.width = f * n; c.height = f * 1.1;
+  const q = c.getContext('2d', {willReadFrequently: true}); q.font = `${f}px "Noto Serif SC","Songti SC",STSong,serif`; q.textAlign = 'center'; q.textBaseline = 'middle';
+  [...key].forEach((ch, i) => q.fillText(ch, (i + .5) * f, f * .56));
+  const d = q.getImageData(0, 0, c.width, c.height).data, p = [];
+  for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) if (d[(y * c.width + x) * 4 + 3] > 128) p.push(x, y);
+  const s = Math.min(vw * .9, 3.3) / c.width;
+  for (let i = 0; i < NT; i++) { const j = Math.floor(rnd() * p.length / 2) * 2; o[i * 3] = (p[j] + rnd() - c.width / 2) * s; o[i * 3 + 1] = (c.height / 2 - p[j + 1] - rnd()) * s + .12; o[i * 3 + 2] = (rnd() - .5) * .1; }
+  return o;
+}
+
+/* ================= 万家灯火的城市夜景：五块立面，各在不同的距离 ================= */
+const SPREAD = 1.45; // 立面比画面宽一些，镜头横移和转向时不会露边
+const DEPTH = [['sky', -240, 0], ['far', -26, 48], ['mid', -18, 62], ['towers', -13.5, 98], ['near', -9, 34]]; // [名字, 离树多远, 高度]
+function city(w, U, wide) {
+  let g, l, h, bulbs = [];
+  const mk = (a, b) => { const c = document.createElement('canvas'); c.width = Math.max(2, a | 0); c.height = Math.max(2, b | 0); return c.getContext('2d'); };
+  let seed = 20251; const R = (a = 0, b = 1) => { seed = (seed * 16807) % 2147483647; return a + (b - a) * seed / 2147483647; };
+  const lamp = ['255,184,98', '255,158,70', '255,206,146', '255,174,88', '255,138,54', '255,222,182', '196,216,255'];
+  const edge = x => Math.min(1.15, Math.abs(x / w - .5) * 2 * SPREAD);
+  const open = tall => { h = tall * U; g = mk(w, h); l = mk(w, h); bulbs = []; };
+  const glow = (x, y, a, c, m = 1) => { const q = g.createRadialGradient(x, y, 0, x, y, a); q.addColorStop(0, `rgba(${c},${m})`); q.addColorStop(.18, `rgba(${c},${m * .35})`); q.addColorStop(1, `rgba(${c},0)`); g.fillStyle = q; g.fillRect(x - a, y - a, a * 2, a * 2); };
+  const beacon = (x, y) => glow(x, y, U * .85, '255,60,40', .9);
+
+  // 一栋楼 = 若干梯形段 [顶半宽, 底半宽, 顶高, 底高]，高度以 U 为单位从水面往上量
+  function tower(x, segs, o) {
+    const {body, power, step = .66, rows = .92, lit = .45, office = .12, ww = .5, tint = R() < .8 ? 0 : 1} = o, tone = Math.floor(R(0, 6));
+    for (const [a, b, top, bot] of segs) {
+      const y1 = h - top * U, y2 = h - bot * U, path = q => { q.beginPath(); q.moveTo(x - a * U, y1); q.lineTo(x + a * U, y1); q.lineTo(x + b * U, y2); q.lineTo(x - b * U, y2); q.fill(); };
+      const f = g.createLinearGradient(0, h - 70 * U, 0, h); f.addColorStop(0, body[0]); f.addColorStop(1, body[1]);
+      g.fillStyle = f; path(g); l.fillStyle = '#000'; path(l);
+      g.fillStyle = 'rgba(150,170,215,.07)'; g.fillRect(x - a * U, y1, Math.max(1, U * .16), y2 - y1); // 受光的棱边
+      g.fillStyle = 'rgba(0,0,0,.24)'; g.beginPath(); g.moveTo(x + a * U * .45, y1); g.lineTo(x + a * U, y1); g.lineTo(x + b * U, y2); g.lineTo(x + b * U * .45, y2); g.fill();
+      for (let y = y1 + rows * U * .8; y < y2 - U * .3; y += rows * U) {
+        const hw = (a + (b - a) * (y - y1) / (y2 - y1)) * U - U * .3, floor = R() < office, dark = !floor && R() < .1, n = Math.floor(hw * 2 / (step * U)); if (n < 1) continue;
+        const fb = R(.45, .8);
+        for (let i = 0; i < n; i++) {
+          if (dark || (!floor && R() > lit)) continue;
+          const v = power * (floor ? fb * R(.8, 1) : .16 + .84 * Math.pow(R(), 1.7)), c = tint && R() < .55 ? lamp[6] : lamp[R() < .55 ? tone : Math.floor(R(0, 6))];
+          l.fillStyle = `rgba(${c},${v.toFixed(2)})`; const wx = x - hw + (i + .5) * hw * 2 / n; l.fillRect(wx - step * ww * U / 2, y, Math.max(1, step * ww * U), Math.max(1, rows * .48 * U)); if (R() < .035) bulbs.push([wx, y, c, v]);
+        }
+      }
+    }
+  }
+  // 普通楼：随机收分、屋顶机房、水塔、天线
+  function block(x, bw, t, o) {
+    const a = bw / 2, k = R(), segs = [];
+    if (k < .4) segs.push([a, a, t, 0]);
+    else if (k < .75) segs.push([a, a, t * .82, 0], [a * .68, a * .68, t, t * .82]);
+    else segs.push([a, a, t * .66, 0], [a * .78, a * .78, t * .87, t * .66], [a * .5, a * .5, t, t * .87]);
+    const top = segs[segs.length - 1][0]; g.fillStyle = o.body[0];
+    if (R() < .6) g.fillRect(x - top * R(.2, .7) * U, h - (t + R(.6, 1.8)) * U, top * R(.4, .9) * U, 2 * U);
+    if (o.near && R() < .4) { const q = x + top * R(-.5, .4) * U; g.fillRect(q, h - (t + 2.1) * U, 1.2 * U, 1.3 * U); g.beginPath(); g.moveTo(q - .1 * U, h - (t + 2.1) * U); g.lineTo(q + .6 * U, h - (t + 2.8) * U); g.lineTo(q + 1.3 * U, h - (t + 2.1) * U); g.fill(); g.fillRect(q + .2 * U, h - (t + 1) * U, .15 * U, U); g.fillRect(q + .9 * U, h - (t + 1) * U, .15 * U, U); }
+    if (t > 34 && R() < .45) { g.fillRect(x, h - (t + 6) * U, Math.max(1, .22 * U), 6 * U); tower(x, segs, o); beacon(x, h - (t + 6) * U); } else tower(x, segs, o);
+  }
+  const haze = (from, c, a) => { const q = g.createLinearGradient(0, h - from * U, 0, h); q.addColorStop(0, `rgba(${c},0)`); q.addColorStop(1, `rgba(${c},${a})`); g.fillStyle = q; g.globalCompositeOperation = 'source-atop'; g.fillRect(0, h - from * U, w, from * U); g.globalCompositeOperation = 'source-over'; };
+  const row = (n0, n1, height, o) => { for (let x = -4 * U; x < w + 4 * U;) { const bw = R(n0, n1), e = edge(x + bw * U / 2); block(x + bw * U / 2, bw * .97, height(e), {...o, lit: R(...o.l), office: R(0, .22), step: R(...o.s), rows: R(o.s[0] * 1.25, o.s[1] * 1.4), ww: R(.42, .72)}); x += bw * U * R(.82, 1.02); } };
+
+  // 合上一层：再做一份失焦版本，亮着的窗户各自化成光斑
+  const close = () => {
+    const t = mk(w / 26, h / 26), z = mk(w / 2, h / 2), k = .5; t.drawImage(g.canvas, 0, 0, t.canvas.width, t.canvas.height); t.globalCompositeOperation = 'lighter'; t.globalAlpha = .5; t.drawImage(l.canvas, 0, 0, t.canvas.width, t.canvas.height);
+    z.imageSmoothingQuality = 'high'; z.drawImage(t.canvas, 0, 0, z.canvas.width, z.canvas.height); z.globalCompositeOperation = 'lighter'; z.scale(k, k);
+    for (const [x, y, c, v] of bulbs) { const a = R(1.2, 2.3) * U; z.fillStyle = `rgba(${c},${(.07 + v * .24).toFixed(2)})`; z.strokeStyle = `rgba(${c},${(.05 + v * .15).toFixed(2)})`; z.lineWidth = Math.max(1, U * .14); z.beginPath(); z.arc(x, y, a, 0, TAU); z.fill(); z.stroke(); }
+    return [g.canvas, l.canvas, z.canvas];
+  };
+  const out = {};
+  { // 天空：深蓝，越靠近地平线越被城市灯光映暖，带一点薄云
+    const c = mk(1024, 512), sky = c.createLinearGradient(0, 0, 0, 512); g = c;
+    [[0, '#02050f'], [.4, '#061022'], [.72, '#0f1c38'], [.9, '#1f2238'], [1, '#4a3230']].forEach(q => sky.addColorStop(...q)); c.fillStyle = sky; c.fillRect(0, 0, 1024, 512);
+    for (let i = 0; i < 46; i++) { const x = R(-.1, 1.1) * 1024, y = R(.22, .8) * 512, a = R(60, 190); c.save(); c.translate(x, y); c.scale(1, R(.12, .26)); const q = c.createRadialGradient(0, 0, 0, 0, 0, a); q.addColorStop(0, `rgba(${y > 270 ? '120,96,92' : '58,72,108'},.13)`); q.addColorStop(1, 'rgba(60,70,100,0)'); c.fillStyle = q; c.fillRect(-a, -a, a * 2, a * 2); c.restore(); }
+    out.sky = [c.canvas, null, c.canvas];
+  }
+  open(48);
+  row(3, 7, e => R(16, 34) + 10 * e, {body: ['#0f1830', '#241f2c'], power: .5, l: [.45, .8], s: [.46, .6]});
+  haze(46, '190,112,66', .2); out.far = close();
+
+  // 几栋收分的高塔，塔冠打着暖光，拉出天际线的起伏
+  const B = {body: ['#0a1020', '#141320'], power: 1, lit: .5, step: .56, rows: .86, office: .08};
+  open(62); row(4.5, 9, e => R(15, 30) + 20 * Math.pow(e, 1.3) * R(.5, 1), {body: ['#0a1122', '#161420'], power: .85, l: [.42, .78], s: [.52, .72]}); haze(26, '200,120,66', .1); out.mid = close();
+  open(98);
+  (wide ? [[.045, 58, 4.6, 0], [.17, 76, 5.4, 1], [.3, 50, 3.4, 0], [.715, 56, 3, 0], [.83, 68, 4.6, 1], [.95, 62, 5, 0]] : [[.12, 70, 5, 1], [.9, 60, 4.4, 1], [.7, 47, 2.8, 0]]).forEach(([p, t, a, spire]) => {
+    const x = w * (.5 + (p - .5) / SPREAD), y = q => h - q * U;
+    tower(x, spire ? [[a * 1.35, a * 1.35, t * .3, 0], [a, a, t * .78, t * .3], [a * .72, a * .72, t * .91, t * .78], [a * .42, a * .42, t, t * .91]] : [[a, a, t * .93, 0], [a * .8, a * .8, t, t * .93]], {...B, lit: R(.55, .76), step: R(.5, .64)});
+    const wash = (b, k, top, bot) => { const q = g.createLinearGradient(0, y(top), 0, y(bot)); q.addColorStop(0, 'rgba(255,190,116,.02)'); q.addColorStop(1, `rgba(255,184,108,${k})`); g.fillStyle = q; g.fillRect(x - b * U, y(top), b * 2 * U, (top - bot) * U); };
+    if (spire) { wash(a * .72, .3, t * .91, t * .78); wash(a * .42, .5, t, t * .91); g.fillStyle = '#46526e'; g.beginPath(); g.moveTo(x - a * .16 * U, y(t)); g.lineTo(x, y(t * 1.19)); g.lineTo(x + a * .16 * U, y(t)); g.fill(); beacon(x, y(t * 1.19)); glow(x, y(t * .93), U * 9, '255,206,150', .16); }
+    else { wash(a * .8, .24, t, t * .93); beacon(x, y(t + .4)); }
+  });
+  haze(26, '200,120,66', .09); out.towers = close();
+  open(34);
+  row(6, 13, e => R(7, 15) + 13 * Math.pow(e, 1.6) * R(.3, 1), {body: ['#060a15', '#0c0d16'], power: 1, l: [.38, .72], s: [.7, .98], near: 1});
+  haze(7, '255,160,84', .16);
+
+  // 岸线：树影、路灯
+  g.fillStyle = '#05080f'; g.fillRect(0, h - 1.1 * U, w, 1.1 * U); l.fillStyle = '#000'; l.fillRect(0, h - 1.1 * U, w, 1.1 * U);
+  for (let x = 0; x < w; x += R(.7, 2.2) * U) { const a = R(.5, 1.3) * U; for (const q of [g, l]) { q.fillStyle = q === g ? '#070b12' : '#000'; q.beginPath(); q.arc(x, h - 1.1 * U, a, 0, TAU); q.fill(); } }
+  for (let x = R(0, 2) * U; x < w; x += R(2.6, 3.8) * U) { glow(x, h - 2.1 * U, U * 1.9, '255,196,120', .95); if (R() < .6) bulbs.push([x, h - 2.1 * U, '255,180,96', R(.1, .6)]); g.fillStyle = '#fff0d2'; g.beginPath(); g.arc(x, h - 2.1 * U, Math.max(.8, .2 * U), 0, TAU); g.fill(); }
+  out.near = close(); return out;
+}
+
+/* ================= 渲染 ================= */
+let dock = false, W, HH, asp, viewH, off, px, scale = 1, pts, bg, blur, post, quad, box, layer, bufs = {}, layers = [], fb = {}, TOTAL = 0;
+let FAR; const CY = -.45; // 退到最远时，镜头离树的距离和高度
+function target(name, w, h) {
+  const o = fb[name] || (fb[name] = {f: gl.createFramebuffer(), t: gl.createTexture()}); o.w = w; o.h = h;
+  gl.bindTexture(gl.TEXTURE_2D, o.t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null); params();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, o.f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, o.t, 0);
+}
+function params() { [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]].forEach(p => gl.texParameteri(gl.TEXTURE_2D, ...p)); }
+function size(repaint = true) {
+  const d = Math.min(phone ? 2 : 1.75, devicePixelRatio || 1) * scale;
+  W = Math.max(2, innerWidth * d | 0); HH = Math.max(2, innerHeight * d | 0); cv.width = W; cv.height = HH;
+  asp = W / HH; viewH = Math.max(4.3, (dock && asp < 1 ? 2.55 : 2.35) / asp); const foot = dock && asp < 1 ? Math.max(-.58, 484 / innerHeight - 1) : -.58; px = HH * .0165 * (4.3 / viewH) ** .5;
+  FAR = viewH * 1.2; off = foot - 2.2 * Math.tan(Math.atan((G - CY) / FAR) + CY / FAR);
+  target('scene', W, HH); target('env', W, HH);
+  for (const [n, k] of [['a', 3], ['b', 3], ['c', 10], ['d', 10]]) target(n, Math.max(1, W / k | 0), Math.max(1, HH / k | 0));
+  if (repaint) paintCity();
+}
+function paintCity() {
+  const wide = asp > 1, u = Math.min(innerHeight * .0067, innerWidth / 110), d = Math.min(2, devicePixelRatio || 1), k = Math.min(d, 2900 / (innerWidth * SPREAD)), w = innerWidth * SPREAD * k;
+  const all = city(w, u * k, wide), up = (t, img, pre) => {
+    gl.bindTexture(gl.TEXTURE_2D, t); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, pre);
+    if (img) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img); else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4)); params();
+  };
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+  layers.forEach((L, i) => {
+    const [a, b, c] = all[L.name], tall = DEPTH[i][2], dep = FAR - L.z, px = 2 / innerHeight * dep / 2.2; // 一个 CSS 像素在这个距离上有多大
+    up(L.tex[0], a, true); up(L.tex[1], b, false); up(L.tex[2], c, true);
+    L.size = i ? [innerWidth * SPREAD * px, tall * u * px] : [Math.max(innerWidth * 1.9, innerHeight * 2.4) * px, innerHeight * 1.0 * px]; L.grid = [w / (u * k) / 1.7, Math.max(1, tall / 2.3)];
+  });
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+}
+function full(p, to, texs, set) {
+  gl.bindFramebuffer(gl.FRAMEBUFFER, to ? to.f : null); gl.viewport(0, 0, to ? to.w : W, to ? to.h : HH);
+  gl.useProgram(p.p); texs.forEach((t, i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); }); gl.activeTexture(gl.TEXTURE0);
+  if (set) set(p.u);
+  gl.bindBuffer(gl.ARRAY_BUFFER, quad); gl.enableVertexAttribArray(p.a.p); gl.vertexAttribPointer(p.a.p, 2, gl.FLOAT, false, 0, 0);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+const S = {t: 0, s: -1, e: 0, v: 0, orb: 0, ring: 0, mix: 0, mixTo: 0, slot: 0, swap: 0, lit: 0, litTo: 0, shock: 1, rot: 0, spin: 0, kick: 0, flow: 0, city: .3, px: 0, py: -9, pz: 0, pzTo: 0, par: 0};
+const ss = x => (x = Math.max(0, Math.min(1, x)), x * x * (3 - 2 * x)), lerp = (a, b, e) => a + (b - a) * e;
+function render() {
+  // 镜头绕着树走一段弧：v=0 在正上方俯瞰两颗光点，v=1 落到平视；e 是由近拉远。所有大小和视差都由透视得出
+  const e = S.e, el = lerp(1.38, Math.atan2(CY, FAR), ss(S.v)), dist = Math.exp(lerp(Math.log(1.55), Math.log(Math.hypot(FAR, CY)), e)), ly = lerp(G + .1, 0, e);
+  const D = dist * Math.cos(el), cy = Math.max(G + .3, ly + dist * Math.sin(el)), cx = Math.min(1, asp) * S.par * lerp(.04, .3, e * ss(S.v));
+  const cam = {uAsp: asp, uOff: lerp(0, off, e), uYaw: Math.atan2(cx, D), uPit: Math.atan2(cy - ly, Math.hypot(cx, D))}, blurAmt = 1 - ss((S.v - .25) / .6);
+  const view = u => { for (const k in cam) if (u[k]) gl.uniform1f(u[k], cam[k]); gl.uniform3f(u.uCam, cx, cy, D); };
+  const at2 = (x, y, z) => { let a = x - cx, b = y - cy, c = z - D, p = Math.cos(cam.uYaw), q = Math.sin(cam.uYaw);[a, c] = [a * p - c * q, a * q + c * p]; p = Math.cos(cam.uPit); q = Math.sin(cam.uPit);[b, c] = [b * p - c * q, b * q + c * p]; return [a * 2.2 / asp / -c, b * 2.2 / -c + cam.uOff]; };
+  // 1. 天空和每排楼，由远到近；先画水下镜像，再画岸上的
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fb.env.f); gl.viewport(0, 0, W, HH); gl.clearColor(.008, .02, .059, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.useProgram(layer.p); view(layer.u);
+  gl.uniform1i(layer.u.s, 0); gl.uniform1i(layer.u.l, 1); gl.uniform1i(layer.u.z, 2); gl.uniform1f(layer.u.uT, S.t); gl.uniform1f(layer.u.uOn, S.city); gl.uniform1f(layer.u.uBlur, blurAmt);
+  gl.bindBuffer(gl.ARRAY_BUFFER, box); gl.enableVertexAttribArray(layer.a.p); gl.vertexAttribPointer(layer.a.p, 2, gl.FLOAT, false, 0, 0);
+  for (const f of [1, 2, 0]) for (const L of f === 2 ? [layers[0]] : layers) {
+    L.tex.forEach((t, i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); });
+    gl.uniform1f(layer.u.uFlip, f); gl.uniform1f(layer.u.uLit, f === 2 ? 2 : L.z < -100 ? 0 : 1); gl.uniform3f(layer.u.uBox, L.size[0], L.size[1], L.z); gl.uniform2f(layer.u.uGrid, ...L.grid); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+  gl.activeTexture(gl.TEXTURE0); gl.disable(gl.BLEND);
+  // 2. 水面
+  const [x1, y1] = at2(-3, G, layers[4].z), [x2, y2] = at2(3, G, layers[4].z), tilt = (y2 - y1) / (x2 - x1);
+  const lamp = ph => { // 和着色器里的 path() 相同
+    const s = Math.min(S.s, 1), u = Math.max(s, 0), i = ss(-s), a = ph + S.rot + S.orb * i + (s > 0 ? s * 26.39 : s * 5.2 - s * s * 3), q = (1.04 * (1 - u) + .035) * lerp(.14, 1, Math.max(0, Math.min(1, (s + 1) / 1.4)) ** 2.4), y = .1 + u * 2.59;
+    return [Math.cos(a) * q, Math.sin(a) * q, .5 / (1 + 6 * y * y) * (1 - ss((S.s - 1) / .12))];
+  };
+  full(bg, fb.scene, [fb.env.t], u => {
+    view(u); gl.uniform1f(u.uT, S.t); gl.uniform1f(u.uHh, HH / 2); gl.uniform2f(u.uShore, y1 - x1 * tilt, tilt); gl.uniform3f(u.uA, ...lamp(0)); gl.uniform3f(u.uB, ...lamp(Math.PI));
+    gl.uniform3f(u.uDim, asp, 1 / viewH, .55 * Math.max(ss(S.s) * (1 - S.mix), S.mix * .8) * ss(S.v));
+  });
+  // 3. 粒子
+  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.useProgram(pts.p);
+  for (const [n, k] of [['aT', 3], ['aS', 3], ['aU', 3], ['aC', 3], ['aR', 3], ['aK', 2]]) { gl.bindBuffer(gl.ARRAY_BUFFER, bufs[n]); gl.enableVertexAttribArray(pts.a[n]); gl.vertexAttribPointer(pts.a[n], k, gl.FLOAT, false, 0, 0); }
+  const u = pts.u, v = {uT: S.t, uBlur: blurAmt, uCars: layers[4].size[0], uS: S.s, uOrb: S.orb, uRing: S.ring, uMix: S.mix, uSwap: S.swap, uLit: S.lit, uShock: S.shock, uRot: S.rot, uPx: px * 1.6, uKick: S.kick, uFlow: S.flow};
+  for (const k in v) gl.uniform1f(u[k], v[k]); view(u);
+  gl.uniform3f(u.uPtr, S.px, S.py, S.pz);
+  for (const f of [1, 0]) { gl.uniform1f(u.uFlip, f); gl.drawArrays(gl.POINTS, 0, TOTAL); }
+  for (const n in bufs) gl.disableVertexAttribArray(pts.a[n]);
+  gl.disable(gl.BLEND);
+  const bl = (src, dst, x, y) => full(blur, dst, [src.t], q => gl.uniform2f(q.d, x / dst.w, y / dst.h));
+  bl(fb.scene, fb.a, 1, 0); bl(fb.a, fb.b, 0, 1); bl(fb.b, fb.c, 1, 0); bl(fb.c, fb.d, 0, 1); bl(fb.d, fb.c, 1.8, 0); bl(fb.c, fb.d, 0, 1.8);
+  full(post, null, [fb.scene.t, fb.b.t, fb.d.t], q => { gl.uniform1i(q.s, 0); gl.uniform1i(q.b, 1); gl.uniform1i(q.b2, 2); gl.uniform1f(q.uT, S.t); });
+}
+
+/* ================= 剧情时间线 ================= */
+let T = 0, on = false, rewind = false, idx = -1, next = 0, formAt = null;
+function enter(i) {
+  idx = i; const key = show[i];
+  if (key === 'tree') { S.s = -1; formAt = T; S.mixTo = 0; S.litTo = 0; next = T + FORM + HOLD; return; }
+  formAt = null; const first = S.mix < .01; S.slot = first ? 0 : 1 - S.slot; if (first) S.swap = 0;
+  gl.bindBuffer(gl.ARRAY_BUFFER, bufs[S.slot ? 'aU' : 'aS']); gl.bufferData(gl.ARRAY_BUFFER, shape(key), gl.DYNAMIC_DRAW);
+  S.mixTo = 1; next = T + HOLD;
+}
+function ignite() {
+  formAt = null; S.s = 1; S.litTo = 1; S.shock = 0; document.body.classList.add('on');
+  if (idx === show.length - 1) { go.textContent = '再看一次'; go.style.visibility = ''; document.body.classList.add('end'); }
+}
+const toward = (a, b, d) => a < b ? Math.min(b, a + d) : Math.max(b, a - d);
+let last = 0, slow = 0, frames = 0;
+function tick(now) {
+  const raw = (now - last) / 1000 || .016, dt = Math.min(.25, raw); last = now; S.t += dt;
+  if (frames < 90 && ++frames > 20) { slow += raw; if (frames === 90 && slow / 70 > .034 && scale === 1) { scale = .7; size(false); } }
+  if (on) {
+    T += dt;
+    if (idx < show.length - 1 && T >= next) enter(idx + 1);
+    if (formAt !== null) { const x = (T - formAt) / FORM; S.s = x < RISE ? x / RISE - 1 : (x - RISE) / (1 - RISE); if (x >= 1) ignite(); }
+    else if (S.litTo) S.s = Math.min(1.3, S.s + dt * .2);
+  } else S.orb += dt * 1.7;
+  if (rewind) { S.s = toward(S.s, -1, dt * 1.5); if (S.s <= -1) { rewind = false; start(); } }
+  S.kick = on && S.litTo ? Math.exp(-((T - FORM) % BEAT) * 3) * .5 : 0;
+  const x = !on ? 0 : idx > 0 || formAt === null ? 1 : (T - formAt) / FORM, back = on && idx > 0 && formAt !== null ? .28 * (1 - ss((S.s + 1) / 1.5)) : 0;
+  const eTo = 1 - (1 - Math.min(1, x / .5)) ** 2 - back, vTo = Math.min(1, x / .4);
+  S.e += (eTo - S.e) * (1 - Math.exp(-dt * (asp < 1 ? 4.5 : 3))); S.v += (vTo - S.v) * (1 - Math.exp(-dt * 3)); S.ring = toward(S.ring, (on && idx > 0) || S.s > -.7 ? 1 : 0, dt * .6);
+  S.mix = toward(S.mix, S.mixTo, dt / 2.6); S.swap = S.mix > .01 ? toward(S.swap, S.slot, dt / 2.4) : S.slot; S.lit = toward(S.lit, S.litTo, dt / .5);
+  S.shock = Math.min(1, S.shock + dt / 1.8);
+  S.flow = toward(S.flow, formAt !== null ? Math.max(0, S.s + .3) * .6 : on ? .3 : 0, dt); S.city = toward(S.city, document.body.classList.contains('on') ? 1 : on ? .3 + .7 * Math.max(0, S.s) : .3, dt * .5);
+  S.rot += dt * (.38 + S.spin); S.spin *= Math.exp(-dt * 1.6); S.pz += (S.pzTo - S.pz) * Math.min(1, dt * 7); S.par += (S.px - S.par) * Math.min(1, dt * 2);
+  render(); requestAnimationFrame(tick);
+}
+
+/* ================= 音乐：YouTube 官方播放器 ================= */
+// 普通网站上：嵌入官方播放器，和动画一起从 FROM 开始。播放器用不了时（例如 claude.ai 会屏蔽外站内容），按钮改为打开官方视频的同一处。
+let yt = null, quiet = false, wait = 0;
+const label = () => { mute.textContent = yt && !quiet ? '关掉音乐' : '打开音乐'; };
+function link() { yt = null; document.body.classList.remove('tv'); mute.removeAttribute('role'); mute.href = `https://www.youtube.com/watch?v=${SONG}&t=${Math.floor(FROM)}s`; mute.target = '_blank'; mute.rel = 'noopener'; label(); if (calm) go.style.visibility = 'hidden'; if (dock) { dock = false; if (gl) size(); } }
+function song() { document.body.classList.add('tv'); yt.seekTo(FROM, true); yt.playVideo(); }
+window.onYouTubeIframeAPIReady = () => {
+  const p = new YT.Player('yt', {videoId: SONG, host: 'https://www.youtube-nocookie.com', playerVars: {start: Math.floor(FROM), playsinline: 1, rel: 0}, events: {
+    onReady() { mute.removeAttribute('href'); mute.removeAttribute('target'); mute.setAttribute('role', 'button'); yt = p; label(); if (calm) go.style.visibility = ''; if (!on) { dock = true; if (gl) size(); } },
+    onError: link
+  }});
+};
+{ const e = document.createElement('script'); e.src = 'https://www.youtube.com/iframe_api'; e.onerror = link; document.head.append(e); }
+link();
+
+/* ================= 操作 ================= */
+function begin() { rewind = false; S.orb = S.orb % TAU - TAU; T = 0; on = true; enter(0); }
+function start() { // 等歌真正唱起来再开始，最多等 4 秒
+  clearInterval(wait); if (!yt || quiet) return begin();
+  song(); const t = performance.now();
+  wait = setInterval(() => { if (!yt || quiet || performance.now() - t > 4000 || yt.getPlayerState() === 1 && yt.getCurrentTime() > FROM + .05) { clearInterval(wait); begin(); } }, 40);
+}
+go.addEventListener('click', () => {
+  if (calm || !gl) { document.body.classList.add('on'); go.style.visibility = 'hidden'; if (yt) song(); return; }
+  go.style.visibility = 'hidden'; document.body.classList.remove('on', 'end');
+  if (S.s > -1) { if (yt) yt.pauseVideo(); on = false; rewind = true; idx = -1; S.litTo = 0; S.mixTo = 0; } else start(); // 重看时，树先收回成两颗光点
+});
+mute.addEventListener('click', () => {
+  if (!yt) return; // 此时它是普通链接
+  quiet = !quiet; label();
+  if (quiet) { yt.pauseVideo(); document.body.classList.remove('tv'); } else if (on) song();
+});
+mute.addEventListener('keydown', e => { if (yt && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); mute.click(); } });
+let shown = 0; setInterval(() => { const b = document.body.classList; shown = b.contains('on') ? shown + 1 : 0; b.toggle('en', (shown / 20 | 0) % 2 === 1); }, 250); // 标题中英文每 5 秒轮换
+let drag = null;
+const at = e => { S.px = e.clientX / innerWidth * 2 - 1; S.py = 1 - e.clientY / innerHeight * 2; };
+cv.addEventListener('pointerdown', e => { drag = e.clientX; at(e); S.pz = 2.6; S.pzTo = .5; });
+addEventListener('pointermove', e => { at(e); if (drag !== null) { S.spin = Math.max(-6, Math.min(6, S.spin - (e.clientX - drag) * .03)); drag = e.clientX; } else S.pzTo = .45; });
+for (const n of ['pointerup', 'pointercancel']) addEventListener(n, e => { drag = null; if (e.pointerType !== 'mouse') S.pzTo = 0; });
+document.documentElement.addEventListener('pointerleave', () => { S.pzTo = 0; });
+
+if (gl) {
+  buildTree(); TOTAL = K2.length / 2;
+  pts = prog(VS, FS); bg = prog(QV, BG); blur = prog(QV, BL); post = prog(QV, PO);
+  const buf = d => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(d), gl.STATIC_DRAW); return b; };
+  quad = buf([-1, -1, 3, -1, -1, 3]); box = buf([0, 0, 1, 0, 0, 1, 1, 1]); bufs = {aT: buf(T3), aS: buf(TOTAL * 3), aU: buf(TOTAL * 3), aC: buf(C3), aR: buf(R3), aK: buf(K2)}; layers = DEPTH.map(([name, z]) => ({name, z, tex: [0, 1, 2].map(() => gl.createTexture())})); layer = prog(LV, LF);
+  size();
+  if (calm) { Object.assign(S, {s: 1.3, e: 1, v: 1, ring: 1, lit: 1, city: 1, t: 3, flow: .3}); document.body.classList.add('on'); go.textContent = '播放音乐'; go.style.visibility = 'hidden'; render(); }
+  let rs; addEventListener('resize', () => { clearTimeout(rs); rs = setTimeout(() => { size(); if (calm) render(); }, 150); });
+  if (!calm) requestAnimationFrame(tick);
+}
+}
+</script>
+</body>
+</html>
